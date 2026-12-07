@@ -6,7 +6,9 @@ artifacts.
 assets must be exactly the files its manifest names, with the manifest's
 sizes and digests. Entries are never removed; the release added last becomes
 `current` for its kind and Flutter version, which new hosts use. Hosts
-already built keep using the releases their baselines record.
+already built keep using the releases their baselines record. An
+`engine-armeabi-v7a` release is current under `current_abis` instead: CLIs
+released before it reject a kind they do not know in `current`.
 
 `index.py add --replace-current <tools tag>...` is for a tools release that
 fixes how patches are compiled: the tools release that was current is marked
@@ -28,6 +30,8 @@ from github_release import KINDS, GitHub, release_tag
 
 INDEX = Path(__file__).resolve().parents[2] / 'index.json'
 TAG = re.compile(r'(engine|engine-armeabi-v7a|engine-ios|tools)-(\d+\.\d+\.\d+)-[0-9a-f]{8}')
+# The kinds every released CLI understands in `current`.
+LEGACY_CURRENT_KINDS = ('engine', 'engine-ios', 'tools')
 
 
 def download(url):
@@ -63,10 +67,14 @@ def add(github, index, tag, fetch=download, replace_current=False):
         require(type(manifest.get('engine_api')) is int and isinstance(manifest.get('capabilities'), list),
                 f'{tag}: engine manifest has no engine_api/capabilities')
     entry['releases'][tag] = {'kind': kind, 'manifest_sha256': digest}
-    replaced = entry['current'].get(kind)
+    # Kinds that CLIs before armeabi-v7a support do not know (they build a release
+    # record for every `current` entry and reject unknown kinds) are current under
+    # `current_abis`, which only newer CLIs read.
+    current = entry['current'] if kind in LEGACY_CURRENT_KINDS else entry.setdefault('current_abis', {})
+    replaced = current.get(kind)
     if replace_current and replaced:
         entry['releases'][replaced]['replaced_by'] = tag
-    entry['current'][kind] = tag
+    current[kind] = tag
 
 
 def main():

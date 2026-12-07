@@ -64,6 +64,18 @@ class IndexTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidArtifact, 'already listed'):
             self.add(value, github, FIRST[0])
 
+    def test_an_armeabi_v7a_engine_is_current_only_under_current_abis(self):
+        # CLIs released before armeabi-v7a reject unknown kinds in `current`.
+        v7a = ('engine-armeabi-v7a-3.47.2-63b8646d', FIRST[1])
+        github = Releases(release(*SECOND), release(*v7a))
+        value = {'schema': 1, 'flutter': {}}
+        self.add(value, github, SECOND[0])
+        self.add(value, github, v7a[0])
+        entry = value['flutter']['3.47.2']
+        self.assertEqual(entry['current'], {'engine': SECOND[0]})
+        self.assertEqual(entry['current_abis'], {'engine-armeabi-v7a': v7a[0]})
+        self.assertEqual(entry['releases'][v7a[0]]['kind'], 'engine-armeabi-v7a')
+
     def test_a_tools_release_replaces_the_current_one_only_when_asked(self):
         github = Releases(tools_release('a'), tools_release('b'), tools_release('c'), release(*FIRST))
         value = {'schema': 1, 'flutter': {}}
