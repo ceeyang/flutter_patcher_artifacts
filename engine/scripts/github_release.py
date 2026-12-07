@@ -18,7 +18,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from artifacts import InvalidArtifact, read_json, require, validate, validate_ios, write_json
+from artifacts import InvalidArtifact, engine_abi, read_json, require, validate, validate_ios, write_json
+import hosts
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'release'))
 import tools_artifacts  # noqa: E402
@@ -68,9 +69,19 @@ def verified_ios(directory):
     return manifest
 
 
+def android_engine(abi):
+    """A publishable Android engine release of `abi`."""
+    def check(directory):
+        manifest = validate(directory, publishable=True)
+        require(engine_abi(manifest) == abi, f'release is not an {abi} engine')
+        return manifest
+    return check
+
+
 # Release kind: validation of a publishable directory, and its manifest file.
+# Each Android ABI's engine is its own kind (hosts.ANDROID_ABIS).
 KINDS = {
-    'engine': (lambda directory: validate(directory, publishable=True), 'engine.manifest.json'),
+    **{row['kind']: (android_engine(abi), 'engine.manifest.json') for abi, row in hosts.ANDROID_ABIS.items()},
     'engine-ios': (verified_ios, 'engine-ios.manifest.json'),
     'tools': (tools_artifacts.validate, 'tools.manifest.json'),
 }

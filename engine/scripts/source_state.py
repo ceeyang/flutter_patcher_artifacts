@@ -10,6 +10,7 @@ import sys
 import uuid
 
 from artifacts import require, sha256, read_json, write_json
+import hosts
 
 
 def git(path, *args):
@@ -46,12 +47,14 @@ def check_clean(engine):
                 f'managed source has tracked edits: {path}')
 
 
-def record_build(repo, engine, resolved, output):
+def record_build(repo, engine, resolved, output, abi=hosts.DEFAULT_ABI):
     repo, engine = Path(repo), Path(engine)
     identity = read_json(resolved)
     require(not git(repo, 'status', '--porcelain'), 'dirty builder repository')
     require(git(engine, 'rev-parse', 'HEAD') == identity['engine_commit'], 'engine commit mismatch')
-    out = engine / 'engine/src/out/android_release_arm64'
+    out = engine / 'engine/src' / hosts.android_abi(abi)['out']
+    if abi != hosts.DEFAULT_ABI:
+        identity['abi'] = abi
     identity.update(
         schema=1, builder_repo_commit=git(repo, 'rev-parse', 'HEAD'),
         depot_tools_rev=(repo / 'DEPOT_TOOLS_REV').read_text().strip(),
@@ -77,6 +80,7 @@ def main():
     record.add_argument('engine')
     record.add_argument('resolved')
     record.add_argument('output')
+    record.add_argument('--abi', default=hosts.DEFAULT_ABI, choices=sorted(hosts.ANDROID_ABIS))
     args = parser.parse_args()
     try:
         if args.command == 'check-clean':
@@ -84,7 +88,7 @@ def main():
         elif args.command == 'patches':
             print(json.dumps(patches(args.repo), sort_keys=True))
         else:
-            record_build(args.repo, args.engine, args.resolved, args.output)
+            record_build(args.repo, args.engine, args.resolved, args.output, args.abi)
     except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
         print(f'SOURCE_INVALID: {error}', file=sys.stderr)
         return 1

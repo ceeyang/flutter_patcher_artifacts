@@ -27,7 +27,7 @@ from artifacts import InvalidArtifact, read_json, require, write_json
 from github_release import KINDS, GitHub, release_tag
 
 INDEX = Path(__file__).resolve().parents[2] / 'index.json'
-TAG = re.compile(r'(engine|engine-ios|tools)-(\d+\.\d+\.\d+)-[0-9a-f]{8}')
+TAG = re.compile(r'(engine|engine-armeabi-v7a|engine-ios|tools)-(\d+\.\d+\.\d+)-[0-9a-f]{8}')
 
 
 def download(url):

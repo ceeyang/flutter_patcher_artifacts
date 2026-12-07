@@ -188,5 +188,61 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn('ENGINE_ARTIFACT_INVALID', process.stderr)
 
 
+def elf32(machine):
+    result = bytearray(52)
+    result[:6] = b'\x7fELF\x01\x01'
+    struct.pack_into('<H', result, 18, machine)
+    return result
+
+
+class Armv7Tests(unittest.TestCase):
+    """An armeabi-v7a release: same shape, its own jar, Maven id and 32-bit ARM ELF."""
+
+    def package(self, engine_bytes):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        build = root / 'build'
+        (build / 'lib.stripped').mkdir(parents=True)
+        (build / 'clang_x64').mkdir()
+        (build / 'lib.stripped/libflutter.so').write_bytes(engine_bytes)
+        (build / 'clang_x64/gen_snapshot').write_bytes(elf(62))
+        with zipfile.ZipFile(build / 'flutter_embedding_release.jar', 'w') as archive:
+            archive.writestr('io/flutter/embedding/engine/FlutterJNI.class', b'fixture')
+        identity = {
+            'flutter_version': '3.50.1', 'engine_commit': 'a' * 40, 'engine_stamp': 'b' * 40,
+            'builder_repo_commit': 'c' * 40, 'depot_tools_rev': 'd' * 40, 'build_id': str(uuid.uuid4()),
+            'built_at': '2026-12-07T00:00:00Z', 'build_completed': True, 'abi': 'armeabi-v7a',
+            'patches': [{'file': '0001-fix.patch', 'sha256': 'e' * 64}],
+            'output_sha256': {role: artifacts.sha256(build / file) for role, file in (
+                ('engine', 'lib.stripped/libflutter.so'),
+                ('embedding', 'flutter_embedding_release.jar'),
+                ('gen_snapshot', 'clang_x64/gen_snapshot'))},
+        }
+        artifacts.write_json(root / 'identity.json', identity)
+        out = root / 'release'
+        return out, artifacts.package(build, root / 'identity.json', out)
+
+    def test_v7a_release_round_trip(self):
+        out, manifest = self.package(elf32(40))
+        engine = manifest['files'][0]
+        self.assertEqual(engine['name'], 'libflutter-armeabi_v7a-release.jar')
+        self.assertEqual(engine['abi'], 'armeabi-v7a')
+        self.assertEqual(engine['maven'], 'io.flutter:armeabi_v7a_release:1.0.0-' + 'b' * 40)
+        self.assertEqual(engine['contents'][0]['name'], 'lib/armeabi-v7a/libflutter.so')
+        self.assertEqual(artifacts.engine_abi(artifacts.validate(out)), 'armeabi-v7a')
+
+    def test_v7a_release_rejects_a_64_bit_engine(self):
+        with self.assertRaises(artifacts.InvalidArtifact):
+            self.package(elf(183))
+
+    def test_v7a_release_rejects_an_arm64_jar_name(self):
+        out, manifest = self.package(elf32(40))
+        manifest['files'][0]['name'] = 'libflutter-arm64_v8a-release.jar'
+        artifacts.write_json(out / 'engine.manifest.json', manifest)
+        with self.assertRaises(artifacts.InvalidArtifact):
+            artifacts.validate(out)
+
+
 if __name__ == '__main__':
     unittest.main()

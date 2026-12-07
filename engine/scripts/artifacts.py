@@ -74,9 +74,10 @@ def timestamp(value):
     datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ')
 
 
-def elf_machine(data, expected, name):
+def elf_machine(data, expected, name, elf_class=2):
     require(len(data) >= 20 and data[:4] == b'\x7fELF', f'{name}: not ELF')
-    require(data[4:6] == b'\x02\x01', f'{name}: expected ELF64 little endian')
+    require(data[4:6] == bytes([elf_class, 1]),
+            f'{name}: expected ELF{64 if elf_class == 2 else 32} little endian')
     require(struct.unpack_from('<H', data, 18)[0] == expected,
             f'{name}: wrong ELF architecture')
 
@@ -179,9 +180,18 @@ def check_snapshot_record(directory, record, schema, seen_hosts):
     check_host_file(directory, record, host)
 
 
-def check_jar_record(directory, record, role, engine_stamp):
+def engine_abi(manifest):
+    """The Android ABI of a release: its engine record's `abi`."""
+    records = [r for r in manifest.get('files') or [] if isinstance(r, dict) and r.get('role') == 'engine']
+    require(len(records) == 1, 'missing/duplicate artifact role')
+    abi = records[0].get('abi')
+    require(abi in hosts.ANDROID_ABIS, 'engine: unsupported ABI')
+    return abi
+
+
+def check_jar_record(directory, record, role, engine_stamp, abi=hosts.DEFAULT_ABI):
     expected = {
-        'engine': 'libflutter-arm64_v8a-release.jar',
+        'engine': hosts.engine_jar(abi),
         'embedding': 'flutter_embedding_release.jar',
     }
     require(record.get('name') == expected[role], f'{role}: invalid name')
@@ -191,16 +201,17 @@ def check_jar_record(directory, record, role, engine_stamp):
             and path.stat().st_size == record['size'], f'{role}: size mismatch')
     require(hex_value(record.get('sha256'), 64)
             and sha256(path) == record['sha256'], f'{role}: SHA-256 mismatch')
-    artifact_id = 'arm64_v8a_release' if role == 'engine' else 'flutter_embedding_release'
+    artifact_id = hosts.engine_maven_id(abi) if role == 'engine' else 'flutter_embedding_release'
     require(record.get('maven') == f'io.flutter:{artifact_id}:1.0.0-{engine_stamp}',
             f'{role}: Maven coordinate mismatch')
     if role == 'engine':
-        require(record.get('abi') == 'arm64-v8a', 'engine: unsupported ABI')
+        require(record.get('abi') == abi, 'engine: unsupported ABI')
         with zipfile.ZipFile(path) as archive:
-            member = 'lib/arm64-v8a/libflutter.so'
+            member = hosts.engine_member(abi)
             require(archive.namelist() == [member], 'unexpected engine jar entries')
             data = archive.read(member)
-            elf_machine(data, 183, member)
+            elf_class, machine = hosts.ANDROID_ABIS[abi]['elf']
+            elf_machine(data, machine, member, elf_class)
             require(record.get('contents') == [{
                 'name': member, 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)
             }], 'libflutter.so content metadata mismatch')
@@ -233,6 +244,9 @@ def validate(directory, publishable=False):
     require(isinstance(files, list), 'invalid files')
     if schema == 1:
         require(len(files) == 3, 'expected three artifacts')
+    abi = engine_abi(manifest)
+    # Schema 1 predates other ABIs.
+    require(schema == 2 or abi == hosts.DEFAULT_ABI, 'engine: unsupported ABI')
     seen = set()
     snapshot_hosts = []
     for record in files:
@@ -243,13 +257,14 @@ def validate(directory, publishable=False):
         else:
             require(role in ('engine', 'embedding') and role not in seen, 'missing/duplicate artifact role')
             seen.add(role)
-            check_jar_record(directory, record, role, manifest['engine_stamp'])
+            check_jar_record(directory, record, role, manifest['engine_stamp'], abi)
     require(seen == {'engine', 'embedding'}, 'missing engine or embedding artifact')
     require(hosts.PRIMARY in snapshot_hosts, 'missing primary gen_snapshot')
     verify = manifest.get('verify')
     check_verify(verify)
     if 'supersedes' in manifest:
-        require(re.fullmatch(r'engine-' + re.escape(manifest['flutter_version']) + r'(?:-r[2-9][0-9]*|-r1[0-9]+)?',
+        kind = hosts.ANDROID_ABIS[abi]['kind']
+        require(re.fullmatch(re.escape(f'{kind}-{manifest["flutter_version"]}') + r'(?:-r[2-9][0-9]*|-r1[0-9]+)?',
                             manifest['supersedes']), 'invalid supersedes')
     if publishable:
         require(verify['snapshot'] == 'passed', 'snapshot verification not passed')
@@ -271,10 +286,13 @@ def snapshot_record(manifest, host):
 
 
 def package(build_dir, identity_path, directory):
-    """Primary-host packaging: engine jar, embedding jar and linux-x64 gen_snapshot."""
+    """Primary-host packaging: engine jar, embedding jar and linux-x64 gen_snapshot,
+    for the ABI the build identity records (arm64-v8a when it records none)."""
     build_dir, directory = Path(build_dir), Path(directory)
     identity = read_json(identity_path)
     require(identity.get('build_completed') is True, 'build has not completed')
+    abi = identity.get('abi', hosts.DEFAULT_ABI)
+    require(abi in hosts.ANDROID_ABIS, 'engine: unsupported ABI')
     require(not directory.exists() or not any(directory.iterdir()), 'output directory is not empty')
     directory.mkdir(parents=True, exist_ok=True)
     host = hosts.PRIMARY
@@ -289,8 +307,8 @@ def package(build_dir, identity_path, directory):
         'builder_repo_commit', 'depot_tools_rev', 'patches')}
     pending = {'snapshot': 'pending', 'device': 'pending', 'device_reason': None}
     manifest.update(schema=2, files=[], verify=dict(pending), **capabilities(manifest['patches']))
-    engine_jar = directory / 'libflutter-arm64_v8a-release.jar'
-    member = 'lib/arm64-v8a/libflutter.so'
+    engine_jar = directory / hosts.engine_jar(abi)
+    member = hosts.engine_member(abi)
     info = zipfile.ZipInfo(member, (1980, 1, 1, 0, 0, 0))
     info.external_attr = 0o100755 << 16
     info.compress_type = zipfile.ZIP_STORED
@@ -306,8 +324,8 @@ def package(build_dir, identity_path, directory):
         path = directory / name
         record = {'role': role, 'name': name, 'size': path.stat().st_size, 'sha256': sha256(path)}
         if role == 'engine':
-            record.update(abi='arm64-v8a',
-                          maven=f'io.flutter:arm64_v8a_release:1.0.0-{manifest["engine_stamp"]}',
+            record.update(abi=abi,
+                          maven=f'io.flutter:{hosts.engine_maven_id(abi)}:1.0.0-{manifest["engine_stamp"]}',
                           contents=[{'name': member, 'sha256': sha256(engine), 'size': engine.stat().st_size}])
         elif role == 'embedding':
             record['maven'] = f'io.flutter:flutter_embedding_release:1.0.0-{manifest["engine_stamp"]}'
@@ -343,6 +361,8 @@ def validate_bundle(directory):
             'invalid snapshot result')
     check_toolchain(bundle.get('toolchain'))
     check_host_patches(bundle.get('host_patches'))
+    # Bundles from before other ABIs record none: they target arm64-v8a.
+    require(bundle.get('abi', hosts.DEFAULT_ABI) in hosts.ANDROID_ABIS, 'bundle: unsupported ABI')
     return bundle
 
 
@@ -353,6 +373,8 @@ def attach(directory, bundle_dir):
     bundle = validate_bundle(bundle_dir)
     for key in ('flutter_version', 'engine_commit', 'engine_stamp', 'depot_tools_rev', 'patches'):
         require(manifest[key] == bundle[key], f'bundle {key} does not match the release')
+    require(bundle.get('abi', hosts.DEFAULT_ABI) == engine_abi(manifest),
+            'bundle abi does not match the release')
     require(bundle['verify']['snapshot'] == 'passed', 'bundle snapshot verification not passed')
     host = host_of(bundle)
     require(snapshot_record(manifest, host) is None, f'release already has a gen_snapshot for {host}')

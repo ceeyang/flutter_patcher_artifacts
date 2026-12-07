@@ -14,7 +14,7 @@ import time
 import zipfile
 
 import hosts
-from artifacts import elf_machine, require, snapshot_record, validate, write_json
+from artifacts import elf_machine, engine_abi, require, snapshot_record, validate, write_json
 
 
 def run(*args, capture=False, cwd=None, env=None):
@@ -47,8 +47,11 @@ def verify(release, sdk, work):
     manifest = validate(release)
     require(manifest['schema'] == 2 or host == hosts.PRIMARY, f'schema 1 releases pair only on {hosts.PRIMARY}')
     require((work / 'libapp.so').is_file(), 'minimal snapshot missing')
+    abi = engine_abi(manifest)
+    target = hosts.android_abi(abi)
+    elf_class, machine = target['elf']
     with (work / 'libapp.so').open('rb') as snapshot:
-        elf_machine(snapshot.read(20), 183, 'minimal AOT snapshot')
+        elf_machine(snapshot.read(20), machine, 'minimal AOT snapshot', elf_class)
     adb = shutil.which('adb')
     devices = connected_devices(run(adb, 'devices', capture=True)) if adb else []
     if not devices:
@@ -63,7 +66,7 @@ def verify(release, sdk, work):
     serial = serial or devices[0]
     command = [adb, '-s', serial]
     abis = run(*command, 'shell', 'getprop', 'ro.product.cpu.abilist', capture=True).strip().split(',')
-    require('arm64-v8a' in abis, 'device does not support arm64-v8a')
+    require(abi in abis, f'device does not support {abi}')
     env = dict(os.environ)
     env.pop('FLUTTER_STORAGE_BASE_URL', None)
     flutter = hosts.flutter_launcher(host, sdk)
@@ -72,13 +75,13 @@ def verify(release, sdk, work):
         '--org=dev.flutterpatcher', '--project-name=engine_pair', app, env=env)
     shutil.copyfile(work / 'main.dart', app / 'lib/main.dart')
     run(flutter, '--suppress-analytics', 'build', 'apk', '--release',
-        '--target-platform=android-arm64', cwd=app, env=env)
+        f'--target-platform={target["platform"]}', cwd=app, env=env)
     original = app / 'build/app/outputs/flutter-apk/app-release.apk'
     unsigned = work / 'pair-unsigned.apk'
-    with zipfile.ZipFile(release / 'libflutter-arm64_v8a-release.jar') as archive:
-        engine = archive.read('lib/arm64-v8a/libflutter.so')
-    replacements = {'lib/arm64-v8a/libflutter.so': engine,
-                    'lib/arm64-v8a/libapp.so': (work / 'libapp.so').read_bytes()}
+    with zipfile.ZipFile(release / hosts.engine_jar(abi)) as archive:
+        engine = archive.read(hosts.engine_member(abi))
+    replacements = {hosts.engine_member(abi): engine,
+                    f'lib/{abi}/libapp.so': (work / 'libapp.so').read_bytes()}
     with zipfile.ZipFile(original) as source, zipfile.ZipFile(unsigned, 'w') as target:
         require(all(name in source.namelist() for name in replacements), 'APK native entry missing')
         for entry in source.infolist():

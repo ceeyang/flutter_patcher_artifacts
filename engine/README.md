@@ -23,7 +23,8 @@ stock Flutter SDK pairs a Linux-built engine with a Windows-built
 
 ## Primary host (linux-x64)
 
-Maintainer build environment: Linux x86_64, Android arm64-v8a release target;
+Maintainer build environment: Linux x86_64, Android release target arm64-v8a or
+armeabi-v7a (`build.sh <version> <abi>`);
 Git, Python 3, pinned depot_tools, GN/Ninja, flock, zstd, GNU time, and the Flutter
 engine's system prerequisites. `DEPOT_TOOLS_REV` is fixed at repository root.
 Use a dedicated managed directory, never a user's Flutter SDK or application.
@@ -32,6 +33,22 @@ The build workflow invokes `engine/scripts/build.sh`, which resolves the engine,
 fetches dependencies, verifies and applies patches, builds fixed targets, packages
 the artifacts, then verifies the engine/gen_snapshot pair. Both are bound by one
 `build_id` in `engine.manifest.json`. The embedding jar is copied unchanged.
+
+## Android ABIs
+
+Each ABI is its own release kind, built separately from the same engine commit
+and patches (`hosts.ANDROID_ABIS`):
+
+| ABI | Release kind | GN | Build directory | Engine asset |
+|---|---|---|---|---|
+| arm64-v8a | `engine` | `--android-cpu arm64` | `out/android_release_arm64` | `libflutter-arm64_v8a-release.jar` |
+| armeabi-v7a | `engine-armeabi-v7a` | `--android-cpu arm` | `out/android_release` | `libflutter-armeabi_v7a-release.jar` |
+
+Both manifests are schema 2 and name their ABI in the engine record. The host
+`gen_snapshot` of either ABI is a 64-bit host binary; a secondary host builds the
+armeabi-v7a one with `host_snapshot.py build <version> --abi armeabi-v7a`. The
+CLI combines releases of several ABIs in one host only when their engine
+commit, stamp, patches, engine API and capabilities are equal.
 
 ## iOS engine (macos-arm64)
 

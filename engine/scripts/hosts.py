@@ -31,6 +31,48 @@ class HostError(ValueError):
     pass
 
 
+# Android ABIs an engine release is built for, one release per ABI. `cpu` is
+# GN's --android-cpu, `out` the engine build directory, `elf` the
+# (EI_CLASS, e_machine) of libflutter.so, `kind` the release kind, `sdk_dir`
+# where a Flutter SDK keeps that ABI's gen_snapshot. The host gen_snapshot of
+# every ABI is a 64-bit host binary (Dart compiles across word sizes).
+ANDROID_ABIS = {
+    'arm64-v8a': {'cpu': 'arm64', 'out': 'out/android_release_arm64', 'maven': 'arm64_v8a',
+                  'elf': (2, 183), 'kind': 'engine', 'sdk_dir': 'android-arm64-release',
+                  'platform': 'android-arm64'},
+    'armeabi-v7a': {'cpu': 'arm', 'out': 'out/android_release', 'maven': 'armeabi_v7a',
+                    'elf': (1, 40), 'kind': 'engine-armeabi-v7a', 'sdk_dir': 'android-arm-release',
+                    'platform': 'android-arm'},
+}
+DEFAULT_ABI = 'arm64-v8a'
+
+
+def android_abi(abi):
+    if abi not in ANDROID_ABIS:
+        raise HostError(f'unsupported Android ABI: {abi!r}')
+    return ANDROID_ABIS[abi]
+
+
+def engine_jar(abi):
+    """Release asset of the ABI's engine: libflutter-arm64_v8a-release.jar."""
+    return f'libflutter-{android_abi(abi)["maven"]}-release.jar'
+
+
+def engine_maven_id(abi):
+    return f'{android_abi(abi)["maven"]}_release'
+
+
+def engine_member(abi):
+    return f'lib/{abi}/libflutter.so'
+
+
+def abi_of_kind(kind):
+    for abi, row in ANDROID_ABIS.items():
+        if row['kind'] == kind:
+            return abi
+    raise HostError(f'not an Android engine release kind: {kind!r}')
+
+
 def key(host_os, host_arch):
     """Validates a manifest `host_os`/`host_arch` pair and returns `os-arch`."""
     if host_os not in ('linux', 'windows', 'macos') or host_arch not in ('x64', 'arm64'):
@@ -78,9 +120,10 @@ def gen_snapshot_name(host):
     return exe(host, f'gen_snapshot-{asset_host(host)}')
 
 
-def gen_snapshot_install(host):
+def gen_snapshot_install(host, abi=DEFAULT_ABI):
     """SDK-relative path where `flutter build apk` loads the AOT compiler."""
-    return f'bin/cache/artifacts/engine/android-arm64-release/{toolchain_dir(host)}/{exe(host, "gen_snapshot")}'
+    return (f'bin/cache/artifacts/engine/{android_abi(abi)["sdk_dir"]}/'
+            f'{toolchain_dir(host)}/{exe(host, "gen_snapshot")}')
 
 
 def toolchain_file(host, name):

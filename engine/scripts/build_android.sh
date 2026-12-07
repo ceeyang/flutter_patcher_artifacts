@@ -3,6 +3,13 @@ source "$(dirname -- "$0")/common.sh"
 [[ $# == 3 ]] || die 'usage: build_android.sh <abi> <resolved.json> <identity.json>'
 assert_host
 assert_abi "$1"
+ABI=$1
+case $ABI in
+  arm64-v8a) CPU=arm64; OUT=out/android_release_arm64 ;;
+  armeabi-v7a) CPU=arm; OUT=out/android_release ;;
+esac
+JOBS=${FLUTTER_PATCHER_ENGINE_JOBS:-8}
+[[ $JOBS =~ ^[1-9][0-9]*$ ]] || die 'FLUTTER_PATCHER_ENGINE_JOBS must be a positive integer'
 assert_clean_builder
 RESOLVED=$(realpath "$2")
 IDENTITY=$(realpath -m "$3")
@@ -29,16 +36,15 @@ if [[ -f ${FLUTTER_PATCHES[0]} ]]; then
   [[ -s $ENGINE_CACHE/applied-flutter.patch ]] || die 'flutter engine patches made no changes'
 fi
 cd "$ENGINE_SRC"
-# Fixed recipe and targets; no workflow GN flag overrides.
-./flutter/tools/gn --android --android-cpu arm64 --runtime-mode release \
+# Fixed recipe and targets per ABI; no workflow GN flag overrides.
+./flutter/tools/gn --android --android-cpu "$CPU" --runtime-mode release \
   --no-prebuilt-dart-sdk --dart-dynamic-modules
-OUT=out/android_release_arm64
 assert_gn "$OUT/args.gn"
 TARGETS=$(flutter/third_party/gn/gn ls "$OUT" '//flutter/shell/platform/android:*')
 grep -Fxq '//flutter/shell/platform/android:android_jar' <<< "$TARGETS" || die 'android_jar GN target missing'
 TARGETS=$(flutter/third_party/gn/gn ls "$OUT" '//flutter/lib/snapshot:*')
 grep -Fxq '//flutter/lib/snapshot:generate_snapshot_bin' <<< "$TARGETS" || die 'snapshot GN target missing'
-ninja -C "$OUT" -j8 flutter/shell/platform/android:android_jar clang_x64/gen_snapshot
+ninja -C "$OUT" "-j$JOBS" flutter/shell/platform/android:android_jar clang_x64/gen_snapshot
 for FILE in libflutter.so lib.stripped/libflutter.so flutter_embedding_release.jar clang_x64/gen_snapshot; do
   [[ -s $OUT/$FILE ]] || die "build artifact missing: $FILE"
 done
@@ -56,4 +62,4 @@ else
 fi
 rm -- "$ENGINE_CACHE/current.patch"
 python3 "$BUILDER_REPO/engine/scripts/source_state.py" record-build \
-  "$BUILDER_REPO" "$ENGINE_CHECKOUT" "$RESOLVED" "$IDENTITY"
+  "$BUILDER_REPO" "$ENGINE_CHECKOUT" "$RESOLVED" "$IDENTITY" --abi "$ABI"
