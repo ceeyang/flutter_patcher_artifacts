@@ -78,3 +78,25 @@ File names must differ from the Dart patches'.
   empty for a malformed payload; an engine without the patch forwards the
   message to the embedder, which also replies empty. The CLI accepts asset
   changes only for hosts whose engine release lists this patch.
+
+## ABI-only patches
+
+`abi/<abi>/*.patch` apply in the Dart checkout after the shared patches, only
+in that ABI's builds (`build_android.sh`, `host_snapshot.py build --abi`), and
+are recorded as the release's `abi_patches`. Like host-only patches they fix
+code only that ABI's build compiles, so they stay out of the shared `patches`
+identity that the CLI requires to be equal across the engine releases of one
+package.
+
+- `abi/armeabi-v7a/0001-arm-interpret-call-stub-keeps-pp.patch` changes only
+  `runtime/vm/compiler/stub_code_compiler_arm.cc`, so only the ARM stubs
+  gen_snapshot writes into each AOT snapshot. The ARM `InterpretCall` stub
+  (compiled code calling a function of a dynamic module) used R5 as its scratch
+  register for the VM tag and the C entry point; on ARM R5 is PP, and AOT code
+  relies on it holding the global object pool across the call. Back in compiled
+  code PP pointed at the C function, and the next pool load read code bytes: a
+  bytecode patch crashed at the first call that loaded an arguments descriptor
+  from the pool after interpreted code had run (seen as SIGSEGV in
+  `_Future._thenAwait` on a 32-bit device). The stub now uses R8, as free in
+  Dart code as R5 is on ARM64, where PP is R27 and the same stub is correct.
+  Upstream has no ARM32 dynamic-modules CI.
