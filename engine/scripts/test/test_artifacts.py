@@ -198,7 +198,7 @@ def elf32(machine):
 class Armv7Tests(unittest.TestCase):
     """An armeabi-v7a release: same shape, its own jar, Maven id and 32-bit ARM ELF."""
 
-    def package(self, engine_bytes):
+    def package(self, engine_bytes, **extra):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -219,6 +219,7 @@ class Armv7Tests(unittest.TestCase):
                 ('embedding', 'flutter_embedding_release.jar'),
                 ('gen_snapshot', 'clang_x64/gen_snapshot'))},
         }
+        identity.update(extra)
         artifacts.write_json(root / 'identity.json', identity)
         out = root / 'release'
         return out, artifacts.package(build, root / 'identity.json', out)
@@ -242,6 +243,21 @@ class Armv7Tests(unittest.TestCase):
         artifacts.write_json(out / 'engine.manifest.json', manifest)
         with self.assertRaises(artifacts.InvalidArtifact):
             artifacts.validate(out)
+
+    def test_abi_patches_are_recorded_outside_the_shared_patches(self):
+        fix = [{'file': '0001-arm-fix.patch', 'sha256': 'f' * 64}]
+        out, manifest = self.package(elf32(40), abi_patches=fix)
+        self.assertEqual(manifest['abi_patches'], fix)
+        self.assertEqual(manifest['patches'], [{'file': '0001-fix.patch', 'sha256': 'e' * 64}])
+        artifacts.validate(out)
+        manifest['abi_patches'] = [{'file': 'not-a-patch', 'sha256': 'f' * 64}]
+        artifacts.write_json(out / 'engine.manifest.json', manifest)
+        with self.assertRaises(artifacts.InvalidArtifact):
+            artifacts.validate(out)
+
+    def test_a_release_without_abi_patches_records_none(self):
+        _, manifest = self.package(elf32(40))
+        self.assertNotIn('abi_patches', manifest)
 
 
 if __name__ == '__main__':

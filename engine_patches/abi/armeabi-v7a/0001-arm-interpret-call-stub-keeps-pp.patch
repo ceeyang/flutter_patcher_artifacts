@@ -1,0 +1,26 @@
+diff --git a/runtime/vm/compiler/stub_code_compiler_arm.cc b/runtime/vm/compiler/stub_code_compiler_arm.cc
+--- a/runtime/vm/compiler/stub_code_compiler_arm.cc
++++ b/runtime/vm/compiler/stub_code_compiler_arm.cc
+@@ -2763,15 +2763,17 @@
+   __ StoreToOffset(FP, THR, target::Thread::top_exit_frame_info_offset());
+ 
+   // Mark that the thread exited generated code through a runtime call.
+-  __ LoadImmediate(R5, target::Thread::exit_through_runtime_call());
+-  __ StoreToOffset(R5, THR, target::Thread::exit_through_ffi_offset());
++  // R8, not R5: on ARM R5 is PP, which AOT code keeps for the global object
++  // pool across this call (the C++ callee preserves whatever R5 holds).
++  __ LoadImmediate(R8, target::Thread::exit_through_runtime_call());
++  __ StoreToOffset(R8, THR, target::Thread::exit_through_ffi_offset());
+ 
+   // Mark that the thread is executing VM code.
+-  __ LoadFromOffset(R5, THR,
++  __ LoadFromOffset(R8, THR,
+                     target::Thread::interpret_call_entry_point_offset());
+-  __ StoreToOffset(R5, THR, target::Thread::vm_tag_offset());
++  __ StoreToOffset(R8, THR, target::Thread::vm_tag_offset());
+ 
+-  __ blx(R5);
++  __ blx(R8);
+ 
+   // Mark that the thread is executing Dart code.
+   __ LoadImmediate(R2, VMTag::kDartTagId);

@@ -26,6 +26,12 @@ def patches(repo):
     return [{'file': path.name, 'sha256': sha256(path)} for path in paths]
 
 
+def abi_patches(repo, abi):
+    """ABI-only patches (engine_patches/abi/<abi>/), applied after the shared ones."""
+    paths = sorted((Path(repo) / 'engine_patches' / 'abi' / abi).glob('*.patch'))
+    return [{'file': path.name, 'sha256': sha256(path)} for path in paths]
+
+
 def check_clean(engine):
     engine = Path(engine).resolve()
     entries = engine / '.gclient_entries'
@@ -55,6 +61,8 @@ def record_build(repo, engine, resolved, output, abi=hosts.DEFAULT_ABI):
     out = engine / 'engine/src' / hosts.android_abi(abi)['out']
     if abi != hosts.DEFAULT_ABI:
         identity['abi'] = abi
+    if abi_patches(repo, abi):
+        identity['abi_patches'] = abi_patches(repo, abi)
     identity.update(
         schema=1, builder_repo_commit=git(repo, 'rev-parse', 'HEAD'),
         depot_tools_rev=(repo / 'DEPOT_TOOLS_REV').read_text().strip(),

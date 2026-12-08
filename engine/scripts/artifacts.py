@@ -240,6 +240,8 @@ def validate(directory, publishable=False):
     timestamp(manifest.get('built_at'))
     check_patches(manifest.get('patches'))
     check_capabilities(manifest)
+    # ABI-only patches (engine_patches/abi/<abi>/) are optional.
+    check_host_patches(manifest.get('abi_patches'))
     files = manifest.get('files')
     require(isinstance(files, list), 'invalid files')
     if schema == 1:
@@ -307,6 +309,8 @@ def package(build_dir, identity_path, directory):
         'builder_repo_commit', 'depot_tools_rev', 'patches')}
     pending = {'snapshot': 'pending', 'device': 'pending', 'device_reason': None}
     manifest.update(schema=2, files=[], verify=dict(pending), **capabilities(manifest['patches']))
+    if identity.get('abi_patches'):
+        manifest['abi_patches'] = identity['abi_patches']
     engine_jar = directory / hosts.engine_jar(abi)
     member = hosts.engine_member(abi)
     info = zipfile.ZipInfo(member, (1980, 1, 1, 0, 0, 0))
@@ -363,6 +367,7 @@ def validate_bundle(directory):
     check_host_patches(bundle.get('host_patches'))
     # Bundles from before other ABIs record none: they target arm64-v8a.
     require(bundle.get('abi', hosts.DEFAULT_ABI) in hosts.ANDROID_ABIS, 'bundle: unsupported ABI')
+    check_host_patches(bundle.get('abi_patches'))
     return bundle
 
 
@@ -375,6 +380,8 @@ def attach(directory, bundle_dir):
         require(manifest[key] == bundle[key], f'bundle {key} does not match the release')
     require(bundle.get('abi', hosts.DEFAULT_ABI) == engine_abi(manifest),
             'bundle abi does not match the release')
+    require((bundle.get('abi_patches') or []) == (manifest.get('abi_patches') or []),
+            'bundle abi_patches do not match the release')
     require(bundle['verify']['snapshot'] == 'passed', 'bundle snapshot verification not passed')
     host = host_of(bundle)
     require(snapshot_record(manifest, host) is None, f'release already has a gen_snapshot for {host}')

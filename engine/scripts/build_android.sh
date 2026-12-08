@@ -25,6 +25,14 @@ PATCHES=("$BUILDER_REPO"/engine_patches/*.patch)
 [[ -f ${PATCHES[0]} ]] || die 'no engine patches'
 git -C "$DART" apply --check "${PATCHES[@]}"
 git -C "$DART" apply "${PATCHES[@]}"
+# engine_patches/abi/<abi>/ patches fix code only this ABI's build compiles (e.g. the
+# ARM stub generator); they apply in the Dart checkout after the shared ones and are
+# recorded as the release's abi_patches, outside the shared patch identity.
+ABI_PATCHES=("$BUILDER_REPO"/engine_patches/abi/"$ABI"/*.patch)
+if [[ -f ${ABI_PATCHES[0]} ]]; then
+  git -C "$DART" apply --check "${ABI_PATCHES[@]}"
+  git -C "$DART" apply "${ABI_PATCHES[@]}"
+fi
 git -C "$DART" diff --full-index --binary HEAD > "$ENGINE_CACHE/applied.patch"
 [[ -s $ENGINE_CACHE/applied.patch ]] || die 'engine patches made no changes'
 # engine_patches/flutter/ patches apply in the Flutter monorepo itself.

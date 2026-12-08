@@ -210,7 +210,8 @@ class Pipeline:
         manifest."""
         return [
             (self.src / 'flutter/third_party/dart', self.cache / 'applied.patch',
-             sorted((REPO / 'engine_patches').glob('*.patch')) + self.host_patch_files()),
+             sorted((REPO / 'engine_patches').glob('*.patch')) + self.abi_patch_files()
+             + self.host_patch_files()),
             (self.engine, self.cache / 'applied-flutter.patch',
              sorted((REPO / 'engine_patches/flutter').glob('*.patch'))),
         ]
@@ -233,6 +234,11 @@ class Pipeline:
 
     def host_patch_files(self):
         return sorted((REPO / 'engine_patches' / self.host).glob('*.patch'))
+
+    def abi_patch_files(self):
+        """engine_patches/abi/<abi>/ for the ABI being built (none before build())."""
+        abi = getattr(self, 'abi', hosts.DEFAULT_ABI)
+        return sorted((REPO / 'engine_patches' / 'abi' / abi).glob('*.patch'))
 
     def host_patch_records(self):
         return [{'file': path.name, 'sha256': sha256(path)} for path in self.host_patch_files()]
@@ -351,6 +357,7 @@ class Pipeline:
                  f'builder {builder_commit}')
         resolved = self.resolve(version)
         self.fetch(resolved['engine_commit'])
+        self.abi = abi
         applied = self.apply_patches()
         binary = self.build_snapshot(jobs, abi)
         require(self.current_patches() == applied, 'source patch changed during build')
@@ -375,6 +382,9 @@ class Pipeline:
         }
         if abi != hosts.DEFAULT_ABI:
             bundle['abi'] = abi
+        abi_records = [{'file': path.name, 'sha256': sha256(path)} for path in self.abi_patch_files()]
+        if abi_records:
+            bundle['abi_patches'] = abi_records
         write_json(out / 'host.manifest.json', bundle)
         validate_bundle(out)
         self.say(f'HOST_SNAPSHOT_READY: {out}')
