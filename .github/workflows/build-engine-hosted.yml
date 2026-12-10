@@ -1,0 +1,130 @@
+name: Build Android engine on hosted runners
+
+# The self-hosted pipeline (build-engine.yml) on GitHub-hosted runners: the
+# primary linux-x64 release on ubuntu, the macos-arm64 gen_snapshot on macOS,
+# then the merged release. Nothing is published; the merged release is kept as
+# a workflow artifact for the maintainer to review.
+
+on:
+  push:
+    branches: [hosted-armeabi-v7a]
+  workflow_dispatch:
+    inputs:
+      flutter_version:
+        description: Flutter stable version listed in supported_versions.txt
+        required: true
+        type: string
+      abi:
+        description: Android ABI, arm64-v8a or armeabi-v7a
+        required: false
+        default: armeabi-v7a
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-hosted-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: ${{ inputs.flutter_version || '3.47.9' }}
+  ABI: ${{ inputs.abi || 'armeabi-v7a' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      FLUTTER_PATCHER_ENGINE_HOME: /home/runner/fpe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Free disk space (the engine checkout needs about 30 GB)
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          sudo docker image prune --all --force > /dev/null || true
+          df -h /
+          nproc
+          free -g
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd time pkg-config
+          echo "FLUTTER_PATCHER_ENGINE_JOBS=$(nproc)" >> "$GITHUB_ENV"
+      - name: Test pipeline assertions
+        run: python3 -m unittest discover -s engine/scripts/test -v
+      - name: Build, package and verify
+        run: bash engine/scripts/build.sh "$FLUTTER_VERSION" "$ABI" --out "$RUNNER_TEMP/release"
+      - name: Tail of the build log
+        if: failure()
+        run: |
+          for log in "$FLUTTER_PATCHER_ENGINE_HOME"/runs/*/build.log; do
+            echo "== $log"; tail -n 200 "$log"
+          done
+          df -h /
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: engine-primary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      FLUTTER_PATCHER_ENGINE_HOME: /Users/runner/fpe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26 (the 3.47 engine's lld rejects Xcode 27 SDK stubs)
+        run: |
+          df -h /
+          sysctl -n hw.ncpu hw.memsize
+          ls -d /Applications/Xcode*.app
+          xcode="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          test -d "$xcode"
+          echo "FLUTTER_PATCHER_XCODE=$xcode" >> "$GITHUB_ENV"
+          echo "FLUTTER_PATCHER_BUILD_JOBS=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+      - name: Build the macOS gen_snapshot
+        run: python3 engine/scripts/host_snapshot.py build "$FLUTTER_VERSION" --abi "$ABI" --out "$RUNNER_TEMP/gen-snapshot"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gen-snapshot-macos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gen-snapshot
+          if-no-files-found: error
+          retention-days: 14
+
+  attach:
+    needs: [linux, macos]
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      FLUTTER_PATCHER_ENGINE_HOME: /Users/runner/fpe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: engine-primary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: gen-snapshot-macos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bundle
+      - name: Attach the macOS gen_snapshot and validate the merged release
+        run: |
+          python3 engine/scripts/host_snapshot.py attach "$RUNNER_TEMP/release" "$RUNNER_TEMP/bundle"
+          python3 engine/scripts/artifacts.py validate "$RUNNER_TEMP/release" --publishable
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: engine-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 14
