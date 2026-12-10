@@ -555,6 +555,9 @@
         "engine-ios": "engine-ios-3.50.1-726608bb",
         "tools": "tools-3.50.1-47e29253"
       },
+      "current_abis": {
+        "engine-armeabi-v7a": "engine-armeabi-v7a-3.50.1-55c8717d"
+      },
       "releases": {
         "engine-3.50.1-2d434e13": {
           "kind": "engine",
@@ -563,6 +566,10 @@
         "engine-3.50.1-ec198203": {
           "kind": "engine",
           "manifest_sha256": "6abe257adc825701a5f1787097f799fb9c8b2a47adcae44c07548c4a0aa4dd7c"
+        },
+        "engine-armeabi-v7a-3.50.1-55c8717d": {
+          "kind": "engine-armeabi-v7a",
+          "manifest_sha256": "dcb17ca0f99eb0e82bc3e36cc159fe943a89d624c913dee3b5ac189b23071670"
         },
         "engine-ios-3.50.1-726608bb": {
           "kind": "engine-ios",
